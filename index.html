@@ -1,0 +1,920 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>RAG Chunking Strategies Masterclass</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=Fira+Code:wght@400;500&display=swap" rel="stylesheet">
+    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+    <script>
+      tailwind.config = {
+        theme: {
+          extend: {
+            fontFamily: {
+              sans: ['Inter', 'sans-serif'],
+              mono: ['Fira Code', 'monospace'],
+            },
+            colors: {
+              primary: {
+                50: '#f0f9ff',
+                100: '#e0f2fe',
+                500: '#0ea5e9',
+                600: '#0284c7',
+                700: '#0369a1',
+                900: '#0c4a6e',
+              },
+            }
+          },
+        },
+      }
+    </script>
+    <style>
+      ::-webkit-scrollbar {
+        width: 8px;
+        height: 8px;
+      }
+      ::-webkit-scrollbar-track {
+        background: #f1f1f1; 
+      }
+      ::-webkit-scrollbar-thumb {
+        background: #cbd5e1; 
+        border-radius: 4px;
+      }
+      ::-webkit-scrollbar-thumb:hover {
+        background: #94a3b8; 
+      }
+    </style>
+<script type="importmap">
+{
+  "imports": {
+    "react": "https://aistudiocdn.com/react@^19.2.0",
+    "react-dom/": "https://aistudiocdn.com/react-dom@^19.2.0/",
+    "react/": "https://aistudiocdn.com/react@^19.2.0/",
+    "lucide-react": "https://aistudiocdn.com/lucide-react@^0.554.0",
+    "@google/genai": "https://aistudiocdn.com/@google/genai@^1.30.0",
+    "recharts": "https://aistudiocdn.com/recharts@^3.5.0"
+  }
+}
+</script>
+</head>
+  <body class="bg-slate-50 text-slate-900 antialiased">
+    <div id="root"></div>
+
+    <script type="text/babel" data-type="module" data-presets="react,typescript">
+      import React, { useState, useMemo, useEffect, useRef } from 'https://esm.sh/react@18.2.0';
+      import { createRoot } from 'https://esm.sh/react-dom@18.2.0/client';
+      import { Menu, BookOpen, Scissors, Layers, BrainCircuit, AlertTriangle, ArrowRight, Database, FileText, Brain, Cpu, Info, Code, CheckCircle2, XCircle, Network, FileJson, Sparkles, Table, CheckCircle, AlertOctagon, ArrowUpRight } from 'https://esm.sh/lucide-react@0.292.0';
+      import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, ReferenceLine } from 'https://esm.sh/recharts@2.12.0';
+
+      // --- CONSTANTS ---
+      const INTRO_CONTENT = {
+        title: "RAG & The Art of Chunking",
+        subtitle: "The Ultimate Guide for Automation Interns",
+        description: "Welcome to the team. Before you can build AI automations, you need to understand how Large Language Models (LLMs) 'read' your data. This masterclass covers the foundational architecture of Retrieval-Augmented Generation (RAG).",
+        sections: [
+          {
+            title: "What is RAG? (The Simple Version)",
+            content: "Imagine taking a test where you are allowed to use a textbook. RAG is the process of finding the specific page in the textbook that contains the answer and handing it to the AI. If you hand the AI the wrong page, or a torn-up page, it will fail."
+          },
+          {
+            title: "The Technical Bottleneck: Context Windows",
+            content: "You cannot simply copy-paste a 500-page PDF into ChatGPT. LLMs have a 'Context Window' (a limit on how much text they can process at once). Even if they could read it all, finding a specific fact in a sea of irrelevant text causes confusion. This is why we need Chunking."
+          },
+          {
+            title: "What is Chunking?",
+            content: "Chunking is the process of breaking a large document into smaller, digestible pieces (vectors) to be stored in a database. How you slice the data determines if the AI retrieves a complete thought or a fragmented, hallucinated mess."
+          }
+        ]
+      };
+
+      const FIXED_CHUNK_SAMPLE_TEXT = "The Q3 Total Revenue for the cloud division was $1,500,000. This represents a 20% increase year-over-year. However, operating costs also increased by 15% due to infrastructure expansion. The net profit margin remains healthy at 12%.";
+
+      const RECURSIVE_SAMPLE_TEXT = `# Q3 Financial Report
+
+## Executive Summary
+The company performed well in Q3.
+Revenue grew by 20%.
+
+## Cloud Division
+The cloud division saw the highest growth.
+New server deployments are on schedule.
+
+## Retail Division
+Sales were flat this quarter.
+We are investigating supply chain issues.`;
+
+      const SEMANTIC_DATA = [
+        { sentence: "The Toyota Camry features a 2.5L engine.", similarity: 0.95, topic: "Car Specs" },
+        { sentence: "It delivers 203 horsepower at 6600 rpm.", similarity: 0.92, topic: "Car Specs" },
+        { sentence: "Fuel efficiency is rated at 28 MPG city.", similarity: 0.94, topic: "Car Specs" },
+        { sentence: "The 8-speed transmission provides smooth shifts.", similarity: 0.91, topic: "Car Specs" },
+        { sentence: "Alloy wheels come standard on the LE trim.", similarity: 0.89, topic: "Car Specs" },
+        { sentence: "Returns must be processed within 30 days.", similarity: 0.25, topic: "Refund Policy" },
+        { sentence: "A 15% restocking fee applies to all returns.", similarity: 0.88, topic: "Refund Policy" },
+        { sentence: "Original packaging is required for full credit.", similarity: 0.90, topic: "Refund Policy" },
+        { sentence: "Refunds take 5-7 business days to process.", similarity: 0.92, topic: "Refund Policy" },
+      ];
+
+      // --- COMPONENTS ---
+
+      const Sidebar = ({ activeModule, onSelectModule }) => {
+        const navItems = [
+          { id: 'intro', label: '1. Overview', icon: BookOpen },
+          { id: 'fixed', label: '2. Fixed-Size', icon: Scissors },
+          { id: 'recursive', label: '3. Recursive', icon: Layers },
+          { id: 'semantic', label: '4. Semantic', icon: BrainCircuit },
+          { id: 'edge-cases', label: '5. Edge Cases', icon: AlertTriangle },
+        ];
+
+        return (
+          <div className="h-full flex flex-col p-6 bg-slate-900 border-r border-slate-800">
+            <div className="mb-10">
+              <h1 className="text-xl font-bold text-white tracking-tight flex items-center gap-2">
+                <div className="w-2 h-8 bg-blue-500 rounded-full"></div>
+                RAG Architect
+              </h1>
+              <p className="text-xs text-slate-400 mt-1 ml-4">Intern Training Module</p>
+            </div>
+
+            <nav className="flex-1 space-y-2">
+              {navItems.map((item) => {
+                const Icon = item.icon;
+                const isActive = activeModule === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    onClick={() => onSelectModule(item.id)}
+                    className={`w-full flex items-center gap-3 px-4 py-3 rounded-lg text-sm font-medium transition-all duration-200 ${isActive ? 'bg-blue-600 text-white shadow-lg shadow-blue-900/50' : 'text-slate-400 hover:bg-slate-800 hover:text-white'}`}
+                  >
+                    <Icon size={18} />
+                    {item.label}
+                  </button>
+                );
+              })}
+            </nav>
+
+            <div className="mt-auto pt-6 border-t border-slate-800">
+              <div className="bg-slate-800/50 rounded-lg p-4 border border-slate-700">
+                <p className="text-xs text-slate-400 font-mono">v1.2.0</p>
+                <p className="text-xs text-slate-500 mt-1">Single File Version</p>
+              </div>
+            </div>
+          </div>
+        );
+      };
+
+      const IntroView = ({ onNext }) => {
+        return (
+          <div className="space-y-12 animate-in fade-in duration-500 pb-12">
+            <div className="bg-white rounded-2xl p-8 shadow-sm border border-slate-200">
+              <span className="px-3 py-1 bg-blue-100 text-blue-700 rounded-full text-xs font-semibold tracking-wide uppercase mb-4 inline-block">
+                Module 1: The Foundation
+              </span>
+              <h1 className="text-4xl font-extrabold text-slate-900 mb-2 tracking-tight">
+                {INTRO_CONTENT.title}
+              </h1>
+              <p className="text-lg text-slate-500 font-medium mb-6">
+                {INTRO_CONTENT.subtitle}
+              </p>
+              <p className="text-xl text-slate-700 leading-relaxed max-w-4xl">
+                {INTRO_CONTENT.description}
+              </p>
+            </div>
+
+            <div className="grid md:grid-cols-2 gap-8">
+              <div className="bg-white p-8 rounded-xl border border-slate-200 shadow-sm relative overflow-hidden group">
+                <div className="absolute top-0 right-0 p-4 opacity-10 group-hover:opacity-20 transition-opacity">
+                  <BookOpen size={100} />
+                </div>
+                <div className="relative z-10">
+                  <div className="flex items-center gap-3 mb-4">
+                    <div className="p-2 bg-indigo-100 text-indigo-600 rounded-lg">
+                      <Brain size={24} />
+                    </div>
+                    <h3 className="text-xl font-bold text-slate-800">The "Simple" Explanation</h3>
+                  </div>
+                  <p className="text-slate-600 leading-relaxed">
+                    {INTRO_CONTENT.sections[0].content}
+                  </p>
+                  <div className="mt-6 p-4 bg-indigo-50 rounded-lg text-sm text-indigo-900 font-medium">
+                    Analogy: It's like a library index. You don't read every book to answer a question. You look up the index card (Chunk), find the book (Document), and read the specific page.
+                  </div>
+                </div>
+              </div>
+
+              <div className="bg-slate-900 p-8 rounded-xl border border-slate-800 shadow-sm relative overflow-hidden">
+                <div className="relative z-10">
+                  <div className="flex items-center gap-3 mb-4">
+                    <div className="p-2 bg-blue-900/50 text-blue-400 rounded-lg border border-blue-800">
+                      <Cpu size={24} />
+                    </div>
+                    <h3 className="text-xl font-bold text-white">The Technical Reality</h3>
+                  </div>
+                  <p className="text-slate-300 leading-relaxed mb-4">
+                    <strong>Context Window Limits:</strong> GPT-4 or Gemini cannot hold infinite data in memory.
+                  </p>
+                  <p className="text-slate-300 leading-relaxed mb-4">
+                    <strong>Latency & Cost:</strong> Sending 1,000 pages to an API for every question is slow and expensive.
+                  </p>
+                  <p className="text-slate-300 leading-relaxed">
+                    <strong>The RAG Pipeline:</strong>
+                  </p>
+                  <ul className="mt-2 space-y-2 text-sm font-mono text-blue-300">
+                    <li className="flex items-center gap-2">1. Ingest (Load PDF)</li>
+                    <li className="flex items-center gap-2">2. CHUNK (Split Text) &lt;-- We are here</li>
+                    <li className="flex items-center gap-2">3. Embed (Vectorize)</li>
+                    <li className="flex items-center gap-2">4. Retrieve (Search)</li>
+                    <li className="flex items-center gap-2">5. Generate (Answer)</li>
+                  </ul>
+                </div>
+              </div>
+            </div>
+
+            <div className="bg-gradient-to-r from-slate-900 to-slate-800 text-white rounded-2xl p-8 shadow-lg relative overflow-hidden border-l-8 border-blue-500">
+              <div className="relative z-10">
+                <h3 className="text-2xl font-bold mb-4 flex items-center gap-3">
+                  <Database className="text-blue-400" />
+                  Why Chunking is Critical
+                </h3>
+                <p className="text-slate-200 text-lg leading-relaxed max-w-3xl">
+                   "Garbage In, Garbage Out." If you cut a sentence in half, the AI loses the meaning. If you combine two unrelated topics, the AI gets confused. 
+                   <br /><br />
+                   <span className="text-blue-300 font-semibold">Your job as an Automation Engineer is to choose the strategy that preserves the original meaning of the text.</span>
+                </p>
+              </div>
+            </div>
+
+            <div className="flex justify-between items-center pt-8 border-t border-slate-200">
+              <p className="text-slate-500 text-sm">Proceed to learn the three standard strategies used in production.</p>
+              <button
+                onClick={onNext}
+                className="group flex items-center gap-2 bg-blue-600 text-white px-8 py-4 rounded-xl font-bold text-lg hover:bg-blue-700 transition-all shadow-xl shadow-blue-900/20"
+              >
+                Start Module 2: Fixed Chunking
+                <ArrowRight className="group-hover:translate-x-1 transition-transform" size={24} />
+              </button>
+            </div>
+          </div>
+        );
+      };
+
+      const FixedChunkView = ({ onNext }) => {
+        const [chunkSize, setChunkSize] = useState(50);
+        const [overlap, setOverlap] = useState(0);
+
+        const chunks = useMemo(() => {
+          const result = [];
+          let start = 0;
+          const effectiveSize = Math.max(10, chunkSize);
+          const effectiveOverlap = Math.min(effectiveSize - 5, overlap);
+
+          while (start < FIXED_CHUNK_SAMPLE_TEXT.length) {
+            const end = Math.min(start + effectiveSize, FIXED_CHUNK_SAMPLE_TEXT.length);
+            const text = FIXED_CHUNK_SAMPLE_TEXT.slice(start, end);
+            
+            result.push({
+              id: start,
+              text: text,
+              start: start,
+              end: end
+            });
+            
+            if (end >= FIXED_CHUNK_SAMPLE_TEXT.length) break;
+            start += (effectiveSize - effectiveOverlap);
+          }
+          return result;
+        }, [chunkSize, overlap]);
+
+        return (
+          <div className="space-y-10 animate-in fade-in slide-in-from-bottom-4 duration-500 pb-20">
+            <div className="bg-white rounded-2xl p-8 border border-slate-200 shadow-sm">
+              <div className="flex items-start justify-between">
+                <div>
+                  <span className="px-3 py-1 bg-orange-100 text-orange-700 rounded-full text-xs font-semibold tracking-wide uppercase mb-4 inline-block">
+                    Strategy 1: The Baseline
+                  </span>
+                  <h2 className="text-3xl font-extrabold text-slate-900 mb-3">Fixed-Size Chunking</h2>
+                  <p className="text-lg text-slate-600 max-w-2xl">
+                    The "Brute Force" method. This is the simplest way to split text, often used as a default, but it comes with significant risks.
+                  </p>
+                </div>
+                <div className="bg-orange-50 p-4 rounded-full">
+                  <Scissors className="text-orange-500" size={32} />
+                </div>
+              </div>
+            </div>
+
+            <div className="grid md:grid-cols-2 gap-8">
+              <div className="bg-white p-6 rounded-xl border border-slate-200 shadow-sm">
+                <div className="flex items-center gap-2 mb-4">
+                  <Info className="text-blue-500" size={20} />
+                  <h3 className="font-bold text-slate-800 text-lg">For the Intern</h3>
+                </div>
+                <div className="prose prose-sm text-slate-600">
+                  <p className="mb-2">
+                    Imagine you have a long ribbon of paper with text on it. Fixed Chunking is like taking a pair of scissors and cutting the ribbon every <strong>X centimeters</strong> exactly.
+                  </p>
+                  <p className="mb-2">
+                    You don't check if you are cutting a word in half. You don't check if you are cutting a sentence in the middle. You just count to X and cut.
+                  </p>
+                  <p>
+                    <strong>The Problem:</strong> If you cut the number "$1,000" in half, one chunk gets "$1," and the next gets "000". The meaning is destroyed.
+                  </p>
+                </div>
+              </div>
+
+              <div className="bg-slate-900 p-6 rounded-xl border border-slate-800 shadow-sm">
+                <div className="flex items-center gap-2 mb-4">
+                  <Code className="text-green-400" size={20} />
+                  <h3 className="font-bold text-white text-lg">For the Engineer</h3>
+                </div>
+                <div className="prose prose-sm text-slate-300">
+                  <p className="mb-2">
+                    Fixed-size chunking splits text based on a strict token or character count. It is computationally cheap and easy to implement.
+                  </p>
+                  <ul className="list-disc pl-4 space-y-1 mb-4">
+                    <li><strong>Chunk Size:</strong> The hard limit (e.g., 500 tokens).</li>
+                    <li><strong>Overlap:</strong> A "sliding window" (e.g., 50 tokens) ensuring that data at the end of Chunk A is repeated at the start of Chunk B.</li>
+                  </ul>
+                  <div className="bg-black/30 p-3 rounded font-mono text-xs text-green-300 border border-slate-700">
+                    text_splitter = CharacterTextSplitter(<br/>
+                    &nbsp;&nbsp;chunk_size=500,<br/>
+                    &nbsp;&nbsp;chunk_overlap=50<br/>
+                    )
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div className="bg-white rounded-xl border border-slate-200 shadow-lg overflow-hidden">
+              <div className="bg-slate-50 p-4 border-b border-slate-200 flex items-center justify-between">
+                <h3 className="font-bold text-slate-800 flex items-center gap-2">
+                  <Scissors size={18} />
+                  Interactive Lab
+                </h3>
+                <span className="text-xs text-slate-500 bg-white px-2 py-1 rounded border border-slate-200">Try changing the values below</span>
+              </div>
+              
+              <div className="p-6">
+                <div className="grid md:grid-cols-2 gap-8 mb-8">
+                  <div className="bg-blue-50/50 p-4 rounded-lg border border-blue-100">
+                    <label className="block text-sm font-semibold text-slate-700 mb-2 flex justify-between">
+                      <span>Chunk Size (Characters)</span>
+                      <span className="text-blue-600 font-mono bg-blue-100 px-2 rounded">{chunkSize}</span>
+                    </label>
+                    <input
+                      type="range"
+                      min="30"
+                      max="100"
+                      value={chunkSize}
+                      onChange={(e) => {
+                        const val = parseInt(e.target.value);
+                        setChunkSize(val);
+                        if (overlap >= val) setOverlap(val - 5);
+                      }}
+                      className="w-full h-2 bg-slate-200 rounded-lg appearance-none cursor-pointer accent-blue-600"
+                    />
+                    <p className="text-xs text-slate-500 mt-2">How large each piece of text is.</p>
+                  </div>
+                  <div className="bg-green-50/50 p-4 rounded-lg border border-green-100">
+                    <label className="block text-sm font-semibold text-slate-700 mb-2 flex justify-between">
+                      <span>Overlap Window</span>
+                      <span className="text-green-600 font-mono bg-green-100 px-2 rounded">{overlap}</span>
+                    </label>
+                    <input
+                      type="range"
+                      min="0"
+                      max={chunkSize - 5}
+                      value={overlap}
+                      onChange={(e) => setOverlap(parseInt(e.target.value))}
+                      className="w-full h-2 bg-slate-200 rounded-lg appearance-none cursor-pointer accent-green-600"
+                    />
+                    <p className="text-xs text-slate-500 mt-2">Duplicated text to bridge context gaps.</p>
+                  </div>
+                </div>
+
+                <div className="space-y-3 font-mono text-sm">
+                  {chunks.map((chunk, idx) => (
+                    <div key={idx} className="relative group">
+                      <div className="absolute -left-8 top-2 text-slate-300 text-xs font-sans font-bold">#{idx + 1}</div>
+                      <div className="p-4 bg-white border border-slate-200 rounded-lg shadow-sm break-all hover:border-blue-400 hover:shadow-md transition-all">
+                        {idx > 0 && overlap > 0 && (
+                           <span className="bg-green-100 text-green-900 border-b-2 border-green-300 font-semibold" title="Overlap">
+                             {chunk.text.slice(0, overlap)}
+                           </span>
+                        )}
+                        <span className="text-slate-700 leading-relaxed">
+                           {idx > 0 && overlap > 0 ? chunk.text.slice(overlap) : chunk.text}
+                        </span>
+                        
+                        <div className="mt-2 flex gap-4 text-[10px] text-slate-400 border-t border-slate-100 pt-2 font-sans uppercase tracking-wider">
+                           <span>Start Char: {chunk.start}</span>
+                           <span>End Char: {chunk.end}</span>
+                        </div>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </div>
+
+            <div className="bg-orange-50 border-l-4 border-orange-500 p-6 rounded-r-xl flex items-start gap-4">
+              <AlertTriangle className="text-orange-600 shrink-0 mt-1" size={24} />
+              <div>
+                <h4 className="font-bold text-orange-900 mb-1">Critical Lesson: The "Split Number" Risk</h4>
+                <p className="text-orange-800 text-sm leading-relaxed">
+                  Set the <strong>Size to 40</strong> and <strong>Overlap to 0</strong> in the tool above.
+                  Look at what happens to the number <strong>$1,500,000</strong>.
+                  <br/><br/>
+                  It often gets split into <code className="bg-orange-200 px-1 rounded text-orange-900">"$1,500"</code> and <code className="bg-orange-200 px-1 rounded text-orange-900">",000"</code>.
+                  If a user asks "What is the revenue?", the AI will find the first chunk and confidently answer "$1,500". This is a "Hallucination" caused by poor chunking.
+                  <br/><br/>
+                  <strong>The Fix:</strong> Always use Overlap (e.g., 10-20%) to ensure critical data points appear completely in at least one chunk.
+                </p>
+              </div>
+            </div>
+
+            <div className="flex justify-end pt-8">
+              <button
+                onClick={onNext}
+                className="group flex items-center gap-2 bg-white text-slate-700 px-6 py-3 rounded-lg font-semibold border border-slate-300 hover:border-blue-500 hover:text-blue-600 hover:shadow-md transition-all"
+              >
+                Next: Recursive Strategy (The Standard)
+                <ArrowRight size={20} className="group-hover:translate-x-1 transition-transform" />
+              </button>
+            </div>
+          </div>
+        );
+      };
+
+      const RecursiveChunkView = ({ onNext }) => {
+        return (
+          <div className="space-y-10 animate-in fade-in slide-in-from-bottom-4 duration-500 pb-20">
+            <div className="bg-white rounded-2xl p-8 border border-slate-200 shadow-sm">
+              <div className="flex items-start justify-between">
+                <div>
+                  <span className="px-3 py-1 bg-blue-100 text-blue-700 rounded-full text-xs font-semibold tracking-wide uppercase mb-4 inline-block">
+                    Strategy 2: The Industry Standard
+                  </span>
+                  <h2 className="text-3xl font-extrabold text-slate-900 mb-3">Recursive Character Splitting</h2>
+                  <p className="text-lg text-slate-600 max-w-2xl">
+                    This is the default strategy you should use for 90% of your documents (PDFs, Word Docs, Articles).
+                  </p>
+                </div>
+                <div className="bg-blue-50 p-4 rounded-full">
+                  <Layers className="text-blue-500" size={32} />
+                </div>
+              </div>
+            </div>
+
+            <div className="grid md:grid-cols-2 gap-8">
+              <div className="bg-white p-6 rounded-xl border border-slate-200 shadow-sm flex flex-col h-full">
+                <div className="flex items-center gap-2 mb-4">
+                  <CheckCircle2 className="text-green-500" size={20} />
+                  <h3 className="font-bold text-slate-800 text-lg">The "Smart Scissors" Analogy</h3>
+                </div>
+                <div className="prose prose-sm text-slate-600 flex-1">
+                  <p className="mb-4">
+                    Unlike Fixed Chunking (blind cutting), Recursive Chunking respects the structure of the document.
+                  </p>
+                  <p>
+                    Imagine cutting a newspaper article.
+                  </p>
+                  <ul className="list-disc pl-4 space-y-2 mt-2">
+                    <li>First, you try to cut between <strong>paragraphs</strong>.</li>
+                    <li>If a paragraph is still too big to fit in your scrapbook, only then do you cut between <strong>sentences</strong>.</li>
+                    <li>You never cut in the middle of a word unless absolutely necessary.</li>
+                  </ul>
+                </div>
+              </div>
+
+              <div className="bg-slate-900 p-6 rounded-xl border border-slate-800 shadow-sm flex flex-col h-full">
+                <div className="flex items-center gap-2 mb-4">
+                  <Layers className="text-blue-400" size={20} />
+                  <h3 className="font-bold text-white text-lg">The Algorithm</h3>
+                </div>
+                <div className="prose prose-sm text-slate-300">
+                  <p className="mb-4">
+                    The splitter takes a list of separators and tries them in order of priority. It attempts to keep the largest possible semantic units intact.
+                  </p>
+                  <div className="space-y-3 mt-4">
+                    <div className="flex items-center gap-4 p-2 bg-blue-900/30 border border-blue-800 rounded">
+                      <span className="font-mono text-green-400 font-bold">\n\n</span>
+                      <span className="text-xs text-slate-300">Priority 1: Double Newline (Paragraphs)</span>
+                    </div>
+                    <div className="flex items-center gap-4 p-2 bg-blue-900/20 border border-blue-800/50 rounded">
+                      <span className="font-mono text-green-400 font-bold">\n</span>
+                      <span className="text-xs text-slate-300">Priority 2: Single Newline (Lines)</span>
+                    </div>
+                    <div className="flex items-center gap-4 p-2 bg-blue-900/10 border border-blue-800/20 rounded">
+                      <span className="font-mono text-green-400 font-bold">" "</span>
+                      <span className="text-xs text-slate-300">Priority 3: Spaces (Words)</span>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div className="bg-slate-50 rounded-xl border border-slate-200 p-6">
+              <h3 className="font-bold text-slate-800 mb-6 flex items-center gap-2">
+                <FileText size={20} className="text-slate-500"/>
+                Visualizing the Result
+              </h3>
+              
+              <div className="grid md:grid-cols-2 gap-8">
+                <div className="space-y-2">
+                   <span className="text-xs font-semibold text-slate-500 uppercase tracking-wide">Original Document</span>
+                   <div className="bg-white p-4 rounded border border-slate-200 font-mono text-xs text-slate-600 whitespace-pre-wrap h-64 overflow-y-auto shadow-inner">
+                     {RECURSIVE_SAMPLE_TEXT}
+                   </div>
+                </div>
+
+                <div className="space-y-2">
+                   <span className="text-xs font-semibold text-blue-600 uppercase tracking-wide">How Recursive Splits It</span>
+                   <div className="space-y-3 h-64 overflow-y-auto pr-2">
+                      {RECURSIVE_SAMPLE_TEXT.split('\n\n').map((block, idx) => (
+                        <div key={idx} className="bg-blue-50 border border-blue-200 p-3 rounded text-xs text-slate-700 relative hover:bg-blue-100 transition-colors">
+                          <div className="absolute top-2 right-2 px-1.5 py-0.5 bg-blue-200 text-blue-800 rounded text-[10px] font-bold">
+                            Chunk {idx + 1}
+                          </div>
+                          <pre className="whitespace-pre-wrap font-sans">{block}</pre>
+                        </div>
+                      ))}
+                   </div>
+                </div>
+              </div>
+              
+              <div className="mt-6 p-4 bg-green-50 text-green-800 text-sm rounded-lg border border-green-100 flex items-start gap-3">
+                <CheckCircle2 size={18} className="mt-0.5 shrink-0" />
+                <p>
+                  <strong>Success:</strong> Notice how the Header <code className="bg-green-100 px-1 rounded text-green-900"># Cloud Division</code> stays attached to its content? 
+                  Because they are in the same block separated by single newlines, but separated from other sections by double newlines. The context is preserved.
+                </p>
+              </div>
+            </div>
+
+            <div className="flex justify-end pt-8">
+              <button
+                onClick={onNext}
+                className="group flex items-center gap-2 bg-white text-slate-700 px-6 py-3 rounded-lg font-semibold border border-slate-300 hover:border-purple-500 hover:text-purple-600 hover:shadow-md transition-all"
+              >
+                Next: Semantic Chunking (Advanced)
+                <ArrowRight size={20} className="group-hover:translate-x-1 transition-transform" />
+              </button>
+            </div>
+          </div>
+        );
+      };
+
+      const SemanticChunkView = ({ onNext }) => {
+        const CustomTooltip = ({ active, payload }) => {
+          if (active && payload && payload.length) {
+            const data = payload[0].payload;
+            return (
+              <div className="bg-slate-900 text-white p-3 rounded shadow-lg border border-slate-700 max-w-xs text-xs z-50">
+                <p className="font-bold mb-1 text-purple-300">{data.topic}</p>
+                <p className="text-slate-300 mb-2 italic">"{data.sentence}"</p>
+                <p className="font-mono text-blue-400 border-t border-slate-700 pt-1 mt-1">
+                  Similarity: {data.similarity.toFixed(2)}
+                </p>
+              </div>
+            );
+          }
+          return null;
+        };
+
+        return (
+          <div className="space-y-10 animate-in fade-in slide-in-from-bottom-4 duration-500 pb-20">
+            <div className="bg-white rounded-2xl p-8 border border-slate-200 shadow-sm">
+              <div className="flex items-start justify-between">
+                <div>
+                  <span className="px-3 py-1 bg-purple-100 text-purple-700 rounded-full text-xs font-semibold tracking-wide uppercase mb-4 inline-block">
+                    Strategy 3: The Advanced Approach
+                  </span>
+                  <h2 className="text-3xl font-extrabold text-slate-900 mb-3">Semantic Chunking</h2>
+                  <p className="text-lg text-slate-600 max-w-2xl">
+                    The "Smart" approach. Instead of counting characters or lines, we split the text based on <strong>meaning</strong>.
+                  </p>
+                </div>
+                <div className="bg-purple-50 p-4 rounded-full">
+                  <BrainCircuit className="text-purple-500" size={32} />
+                </div>
+              </div>
+            </div>
+
+            <div className="grid md:grid-cols-2 gap-8">
+              <div className="bg-white p-6 rounded-xl border border-slate-200 shadow-sm">
+                 <h3 className="font-bold text-slate-800 mb-4 flex items-center gap-2">
+                   <Sparkles size={18} className="text-purple-500"/>
+                   The Concept
+                 </h3>
+                 <p className="text-slate-600 mb-4 leading-relaxed text-sm">
+                   Documents often switch topics abruptly. A car manual might talk about <strong>Engine Specs</strong> for 5 pages, then switch to <strong>Audio System</strong>.
+                 </p>
+                 <p className="text-slate-600 leading-relaxed text-sm">
+                   Semantic Chunking uses an <strong>Embedding Model</strong> to monitor the "topic" of each sentence. When the topic shifts drastically, it creates a cut. This ensures each chunk contains one coherent idea.
+                 </p>
+              </div>
+
+              <div className="bg-slate-900 p-6 rounded-xl border border-slate-800 shadow-sm">
+                 <h3 className="font-bold text-white mb-4 flex items-center gap-2">
+                   <Network size={18} className="text-blue-400"/>
+                   The Math: Cosine Similarity
+                 </h3>
+                 <p className="text-slate-300 mb-4 text-sm leading-relaxed">
+                   1. We convert every sentence into a <strong>Vector</strong> (a list of numbers).
+                   <br/>
+                   2. We measure the angle between two sentence vectors.
+                 </p>
+                 <div className="bg-black/30 p-3 rounded border border-slate-700 font-mono text-xs text-green-300">
+                   If Distance &lt; Threshold:<br/>
+                   &nbsp;&nbsp;Keep in same chunk.<br/>
+                   Else:<br/>
+                   &nbsp;&nbsp;CUT (Start new chunk).
+                 </div>
+              </div>
+            </div>
+
+            <div className="bg-white rounded-xl border border-slate-200 shadow-lg p-6">
+              <div className="flex items-center justify-between mb-8">
+                <div>
+                  <h3 className="font-bold text-slate-800 text-lg">Visualizing the "Cut"</h3>
+                  <p className="text-slate-500 text-sm">This chart tracks the similarity of each sentence to the previous one.</p>
+                </div>
+                <div className="flex gap-4 text-xs font-medium">
+                   <div className="flex items-center gap-1.5">
+                      <span className="w-3 h-3 rounded-full bg-blue-500"></span>
+                      <span className="text-slate-600">Topic Consistency</span>
+                   </div>
+                   <div className="flex items-center gap-1.5">
+                      <span className="w-3 h-3 border-l-2 border-red-500 border-dashed h-4"></span>
+                      <span className="text-slate-600">The Cut Point</span>
+                   </div>
+                </div>
+              </div>
+              
+              <div className="h-72 w-full">
+                <ResponsiveContainer width="100%" height="100%">
+                  <LineChart data={SEMANTIC_DATA} margin={{ top: 10, right: 30, bottom: 10, left: 0 }}>
+                    <CartesianGrid strokeDasharray="3 3" stroke="#f1f5f9" vertical={false} />
+                    <XAxis dataKey="topic" hide />
+                    <YAxis domain={[0, 1]} tick={{fontSize: 12, fill: '#64748b'}} />
+                    <Tooltip content={<CustomTooltip />} cursor={{ stroke: '#cbd5e1', strokeWidth: 1 }} />
+                    <ReferenceLine x={5.5} stroke="red" strokeDasharray="3 3" label={{ value: 'TOPIC SHIFT', position: 'top', fill: '#ef4444', fontSize: 10, fontWeight: 'bold' }} />
+                    <Line 
+                      type="monotone" 
+                      dataKey="similarity" 
+                      stroke="#3b82f6" 
+                      strokeWidth={3}
+                      dot={{ r: 4, fill: '#3b82f6', strokeWidth: 2, stroke: '#fff' }}
+                      activeDot={{ r: 7, strokeWidth: 0 }} 
+                      animationDuration={1500}
+                    />
+                  </LineChart>
+                </ResponsiveContainer>
+              </div>
+              
+              <div className="mt-4 text-center">
+                <p className="text-sm text-slate-600">
+                  Notice the drop at <strong>Sentence #6</strong>? The topic changed from "Car Specs" to "Refund Policy". 
+                  <br/>The Semantic Splitter detects this drop and isolates the Refund Policy into its own chunk.
+                </p>
+              </div>
+            </div>
+
+            <div className="bg-indigo-900 rounded-xl p-6 text-white shadow-xl">
+              <div className="flex items-center gap-3 mb-6 border-b border-indigo-800 pb-4">
+                <FileJson className="text-indigo-300" />
+                <h3 className="font-bold text-lg">How to build this in n8n</h3>
+              </div>
+              
+              <div className="grid md:grid-cols-4 gap-4 text-center">
+                <div className="p-4 bg-indigo-800/50 rounded-lg border border-indigo-700/50">
+                  <div className="font-bold text-indigo-200 mb-1">Step 1</div>
+                  <div className="text-sm">Read File</div>
+                  <div className="text-xs text-indigo-400 mt-1">(PDF/Docx)</div>
+                </div>
+                <div className="hidden md:flex items-center justify-center text-indigo-500">
+                  <ArrowRight />
+                </div>
+                <div className="p-4 bg-indigo-800/50 rounded-lg border border-indigo-700/50">
+                  <div className="font-bold text-indigo-200 mb-1">Step 2</div>
+                  <div className="text-sm">HTTP Request</div>
+                  <div className="text-xs text-indigo-400 mt-1">(Send to Splitter API)</div>
+                </div>
+                <div className="hidden md:flex items-center justify-center text-indigo-500">
+                  <ArrowRight />
+                </div>
+                <div className="p-4 bg-indigo-800/50 rounded-lg border border-indigo-700/50">
+                   <div className="font-bold text-indigo-200 mb-1">Step 3</div>
+                   <div className="text-sm">Receive JSON</div>
+                   <div className="text-xs text-indigo-400 mt-1">(List of Chunks)</div>
+                </div>
+                <div className="hidden md:flex items-center justify-center text-indigo-500">
+                  <ArrowRight />
+                </div>
+                <div className="p-4 bg-indigo-800/50 rounded-lg border border-indigo-700/50">
+                   <div className="font-bold text-indigo-200 mb-1">Step 4</div>
+                   <div className="text-sm">Pinecone</div>
+                   <div className="text-xs text-indigo-400 mt-1">(Upsert Vectors)</div>
+                </div>
+              </div>
+              <p className="mt-6 text-xs text-center text-indigo-300 italic">
+                Note: n8n doesn't have a native "Semantic Splitter" node yet, so we use Python code or an external API for Step 2.
+              </p>
+            </div>
+
+            <div className="flex justify-end pt-8">
+              <button
+                onClick={onNext}
+                className="group flex items-center gap-2 bg-white text-slate-700 px-6 py-3 rounded-lg font-semibold border border-slate-300 hover:border-red-500 hover:text-red-600 hover:shadow-md transition-all"
+              >
+                Next: Advanced Edge Cases
+                <ArrowRight size={20} className="group-hover:translate-x-1 transition-transform" />
+              </button>
+            </div>
+          </div>
+        );
+      };
+
+      const EdgeCaseView = () => {
+        return (
+          <div className="space-y-10 animate-in fade-in slide-in-from-bottom-4 duration-500 pb-20">
+            <div className="bg-white rounded-2xl p-8 border border-slate-200 shadow-sm">
+              <div className="flex items-start justify-between">
+                <div>
+                  <span className="px-3 py-1 bg-red-100 text-red-700 rounded-full text-xs font-semibold tracking-wide uppercase mb-4 inline-block">
+                    Module 5: Real World Survival
+                  </span>
+                  <h2 className="text-3xl font-extrabold text-slate-900 mb-3">Edge Cases & Mitigations</h2>
+                  <p className="text-lg text-slate-600 max-w-2xl">
+                    Standard splitters fail in the real world. Here is how senior engineers handle Tables and Distant Context.
+                  </p>
+                </div>
+                <div className="bg-red-50 p-4 rounded-full">
+                  <AlertOctagon className="text-red-500" size={32} />
+                </div>
+              </div>
+            </div>
+
+            <div className="grid md:grid-cols-2 gap-8">
+              <div className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden flex flex-col h-full">
+                <div className="bg-slate-50 p-4 border-b border-slate-200 flex items-center gap-3">
+                  <div className="p-2 bg-white rounded-lg border border-slate-200 text-blue-600">
+                    <Table size={20} />
+                  </div>
+                  <h3 className="font-bold text-slate-800">The "Table" Problem</h3>
+                </div>
+                <div className="p-6 flex-1 flex flex-col">
+                  <div className="mb-6">
+                    <p className="text-sm font-bold text-slate-700 mb-2">The Failure:</p>
+                    <p className="text-sm text-slate-600 mb-3">
+                      Standard text splitters treat tables as strings of text. They blindly cut in the middle of rows, separating headers from values.
+                    </p>
+                    <div className="bg-red-50 text-red-800 p-4 rounded text-xs font-mono border border-red-100">
+                      Chunk 1: "Q3 Revenue | Cost"<br/>
+                      Chunk 2: "$500k | $200k"<br/>
+                      <span className="text-red-600 font-bold mt-2 block">Result: The AI sees "$500k" in Chunk 2 but doesn't know it represents "Revenue".</span>
+                    </div>
+                  </div>
+                  <div className="mt-auto">
+                    <p className="text-sm font-bold text-slate-700 mb-2">The Solution: Markdown Conversion</p>
+                    <p className="text-sm text-slate-600 mb-3">
+                      Use a tool like <strong>LlamaParse</strong> or <strong>Unstructured.io</strong> to convert the PDF table into Markdown format before chunking.
+                    </p>
+                    <div className="bg-slate-900 text-green-400 p-4 rounded text-xs font-mono border border-slate-800">
+                      | Metric | Value |<br/>
+                      |--------|-------|<br/>
+                      | Q3 Rev | $500k |
+                    </div>
+                    <p className="text-xs text-slate-500 mt-2 italic">Markdown tables force the splitter to respect the structure.</p>
+                  </div>
+                </div>
+              </div>
+
+              <div className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden flex flex-col h-full">
+                <div className="bg-slate-50 p-4 border-b border-slate-200 flex items-center gap-3">
+                  <div className="p-2 bg-white rounded-lg border border-slate-200 text-purple-600">
+                    <FileText size={20} />
+                  </div>
+                  <h3 className="font-bold text-slate-800">The "Lost Context" Problem</h3>
+                </div>
+                <div className="p-6 flex-1 flex flex-col">
+                  <div className="mb-6">
+                    <p className="text-sm font-bold text-slate-700 mb-2">The Failure:</p>
+                    <div className="space-y-2 text-sm text-slate-600">
+                      <p><strong>Page 1:</strong> "Warning: All prices listed below exclude 20% VAT."</p>
+                      <p className="text-center text-slate-300 py-1">... (50 pages later) ...</p>
+                      <p><strong>Page 50:</strong> "Product A: $100"</p>
+                    </div>
+                    <p className="text-xs text-red-600 mt-3 font-medium border-l-2 border-red-500 pl-2">
+                      If the AI retrieves the Page 50 chunk, it sees "$100" and assumes that is the final price. It misses the warning on Page 1.
+                    </p>
+                  </div>
+                  <div className="mt-auto">
+                    <p className="text-sm font-bold text-slate-700 mb-2">The Solution: Parent Document Retrieval</p>
+                    <div className="space-y-2">
+                      <div className="flex gap-3 text-sm text-slate-700 bg-green-50 p-3 rounded border border-green-100">
+                        <div className="bg-white rounded-full p-1 h-fit shadow-sm text-green-600 text-xs font-bold">1</div>
+                        <span>Chunk small pieces to use for <strong>Searching</strong> (high precision).</span>
+                      </div>
+                      <div className="flex gap-3 text-sm text-slate-700 bg-green-50 p-3 rounded border border-green-100">
+                        <div className="bg-white rounded-full p-1 h-fit shadow-sm text-green-600 text-xs font-bold">2</div>
+                        <span>When a match is found, fetch the <strong>Entire Parent Page</strong> (or Chapter) to send to the AI.</span>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+            </div>
+
+            <div className="bg-gradient-to-br from-indigo-600 to-blue-700 rounded-2xl p-10 text-center text-white shadow-xl mt-12 relative overflow-hidden">
+              <div className="relative z-10">
+                <h2 className="text-4xl font-extrabold mb-4 tracking-tight">Documentation Complete</h2>
+                <p className="text-blue-100 max-w-2xl mx-auto mb-8 text-lg">
+                  You now possess the knowledge to architect robust RAG systems. Remember: The quality of your chunks determines the intelligence of your bot.
+                </p>
+                <div className="flex justify-center gap-4">
+                  <button 
+                    className="bg-white text-indigo-600 px-8 py-4 rounded-xl font-bold shadow-lg hover:bg-blue-50 transition-all flex items-center gap-2"
+                    onClick={() => window.location.reload()}
+                  >
+                    Review Materials
+                    <ArrowUpRight size={20} />
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        );
+      };
+
+      const App = () => {
+        const [activeModule, setActiveModule] = useState('intro');
+        const [isSidebarOpen, setIsSidebarOpen] = useState(false);
+
+        const renderContent = () => {
+          switch (activeModule) {
+            case 'intro': return <IntroView onNext={() => setActiveModule('fixed')} />;
+            case 'fixed': return <FixedChunkView onNext={() => setActiveModule('recursive')} />;
+            case 'recursive': return <RecursiveChunkView onNext={() => setActiveModule('semantic')} />;
+            case 'semantic': return <SemanticChunkView onNext={() => setActiveModule('edge-cases')} />;
+            case 'edge-cases': return <EdgeCaseView />;
+            default: return <IntroView onNext={() => setActiveModule('fixed')} />;
+          }
+        };
+
+        return (
+          <div className="flex h-screen overflow-hidden bg-slate-50">
+            {/* Mobile Sidebar Overlay */}
+            {isSidebarOpen && (
+              <div 
+                className="fixed inset-0 z-20 bg-black/50 lg:hidden"
+                onClick={() => setIsSidebarOpen(false)}
+              />
+            )}
+
+            {/* Sidebar */}
+            <div className={`fixed inset-y-0 left-0 z-30 w-64 bg-slate-900 text-white transform transition-transform duration-300 ease-in-out lg:relative lg:translate-x-0 ${isSidebarOpen ? 'translate-x-0' : '-translate-x-full'}`}>
+              <Sidebar 
+                activeModule={activeModule} 
+                onSelectModule={(id) => {
+                  setActiveModule(id);
+                  setIsSidebarOpen(false);
+                }} 
+              />
+            </div>
+
+            {/* Main Content */}
+            <div className="flex-1 flex flex-col h-full overflow-hidden relative">
+              {/* Mobile Header */}
+              <header className="bg-white border-b border-slate-200 p-4 flex items-center lg:hidden">
+                <button 
+                  onClick={() => setIsSidebarOpen(true)}
+                  className="p-2 rounded-md text-slate-600 hover:bg-slate-100"
+                >
+                  <Menu size={24} />
+                </button>
+                <span className="ml-4 font-semibold text-slate-800">RAG Architect</span>
+              </header>
+
+              <main className="flex-1 overflow-y-auto p-4 md:p-8 lg:p-12 max-w-6xl mx-auto w-full">
+                {renderContent()}
+              </main>
+            </div>
+          </div>
+        );
+      };
+
+      const rootElement = document.getElementById('root');
+      const root = createRoot(rootElement);
+      root.render(
+        <React.StrictMode>
+          <App />
+        </React.StrictMode>
+      );
+    </script>
+  </body>
+</html>
