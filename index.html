@@ -45,7 +45,7 @@
         background: #94a3b8; 
       }
     </style>
-<script type="importmap">
+  <script type="importmap">
 {
   "imports": {
     "react": "https://aistudiocdn.com/react@^19.2.0",
@@ -61,11 +61,19 @@
   <body class="bg-slate-50 text-slate-900 antialiased">
     <div id="root"></div>
 
-    <script type="text/babel" data-type="module" data-presets="react,typescript">
+    <script type="text/babel" data-type="module">
       import React, { useState, useMemo, useEffect, useRef } from 'https://esm.sh/react@18.2.0';
       import { createRoot } from 'https://esm.sh/react-dom@18.2.0/client';
-      import { Menu, BookOpen, Scissors, Layers, BrainCircuit, AlertTriangle, ArrowRight, Database, FileText, Brain, Cpu, Info, Code, CheckCircle2, XCircle, Network, FileJson, Sparkles, Table, CheckCircle, AlertOctagon, ArrowUpRight } from 'https://esm.sh/lucide-react@0.292.0';
-      import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, ReferenceLine } from 'https://esm.sh/recharts@2.12.0';
+      import { 
+        Menu, BookOpen, Scissors, Layers, BrainCircuit, AlertTriangle, 
+        ArrowRight, Database, FileText, Brain, Cpu, Info, Code, 
+        CheckCircle2, XCircle, Network, FileJson, Sparkles, Table, 
+        CheckCircle, AlertOctagon, ArrowUpRight 
+      } from 'https://esm.sh/lucide-react@0.292.0?deps=react@18.2.0';
+      import { 
+        LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, 
+        ResponsiveContainer, ReferenceLine 
+      } from 'https://esm.sh/recharts@2.12.0?deps=react@18.2.0,react-dom@18.2.0';
 
       // --- CONSTANTS ---
       const INTRO_CONTENT = {
@@ -156,7 +164,7 @@ We are investigating supply chain issues.`;
 
             <div className="mt-auto pt-6 border-t border-slate-800">
               <div className="bg-slate-800/50 rounded-lg p-4 border border-slate-700">
-                <p className="text-xs text-slate-400 font-mono">v1.2.0</p>
+                <p className="text-xs text-slate-400 font-mono">v1.2.1</p>
                 <p className="text-xs text-slate-500 mt-1">Single File Version</p>
               </div>
             </div>
